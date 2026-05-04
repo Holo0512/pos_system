@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>店舗レジシステム - High-Spec POS</title>
+    <style>
+        :root {
+            --primary: #2c3e50;
+            --accent: #27ae60;
+            --danger: #e74c3c;
+            --warning: #f39c12;
+            --bg: #f4f7f6;
+        }
+
+        body {
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            margin: 0;
+            background-color: var(--bg);
+            color: #333;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        header {
+            background: var(--primary);
+            color: white;
+            padding: 15px 25px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+        }
+
+        main {
+            display: flex;
+            flex: 1;
+            padding: 20px;
+            gap: 20px;
+            overflow: hidden;
+        }
+
+        .cart-container {
+            flex: 1;
+            background: white;
+            border-radius: 12px;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.05);
+            overflow: hidden;
+        }
+
+        .table-wrapper { flex: 1; overflow-y: auto; }
+        table { width: 100%; border-collapse: collapse; }
+        th { background: #f8f9fa; position: sticky; top: 0; padding: 15px; text-align: left; border-bottom: 2px solid #eee; z-index: 10; }
+        td { padding: 15px; border-bottom: 1px solid #eee; font-size: 1.1rem; }
+
+        .checkout-panel { width: 350px; display: flex; flex-direction: column; gap: 15px; }
+        .summary-card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); }
+        .total-amount { font-size: 3rem; font-weight: bold; color: var(--primary); margin: 10px 0; }
+        .discount-info { color: var(--danger); font-weight: bold; min-height: 1.2rem; }
+
+        .btn { border: none; padding: 15px; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 1rem; width: 100%; transition: 0.2s; }
+        .btn-discount { background: var(--warning); color: white; margin-bottom: 5px; }
+        .btn-checkout { background: var(--accent); color: white; font-size: 1.4rem; height: 80px; }
+        .btn:disabled { background: #ccc; cursor: not-allowed; }
+
+        .qty-btn { background: #eee; border: 1px solid #ccc; width: 30px; height: 30px; border-radius: 4px; cursor: pointer; }
+
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.7);
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+        }
+        .modal-content {
+            background: white;
+            padding: 30px;
+            border-radius: 15px;
+            width: 350px;
+            text-align: center;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+        }
+
+        .modal-content input {
+            display: block;
+            width: 100%;
+            padding: 12px;
+            margin-bottom: 15px;
+            box-sizing: border-box;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 1.5rem;
+            text-align: right;
+        }
+
+        #barcode-input { position: absolute; top: -100px; }
+    </style>
+</head>
+<body>
+
+<header>
+    <div style="font-size: 1.5rem; font-weight: bold;">STORE POS</div>
+    <div style="display: flex; align-items: center; gap: 15px;">
+        <div id="staff-display" style="font-weight: bold;"></div>
+        <button id="logout-btn" onclick="logout()" style="display:none; background:none; color:white; border:1px solid white; padding:5px 10px; border-radius:4px; cursor:pointer;">ログアウト</button>
+    </div>
+</header>
+
+<main>
+    <input type="text" id="barcode-input" autofocus>
+
+    <div class="cart-container">
+        <div class="table-wrapper">
+            <table id="cart-table">
+                <thead>
+                    <tr><th>商品名</th><th>単価</th><th style="width:120px;">数量</th><th>小計</th><th style="width:50px;"></th></tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="checkout-panel">
+        <div class="summary-card">
+            <div style="color:#666;">合計金額 (税込)</div>
+            <div id="discount-display" class="discount-info"></div>
+            <div class="total-amount">¥<span id="total-price">0</span></div>
+            <button class="btn btn-discount" id="discount-open-btn" onclick="openDiscountModal()" disabled>割引を適用する</button>
+            <button style="margin-top:10px; color:var(--danger); background:none; border:none; cursor:pointer; width:100%;" onclick="clearCart()">カートを空にする</button>
+        </div>
+        <button class="btn btn-checkout" id="checkout-btn" onclick="startCheckout()" disabled>会計確定</button>
+    </div>
+</main>
+
+<div id="login-modal" class="modal" style="display: flex;">
+    <div class="modal-content">
+        <h2 id="login-title" style="margin-top:0; margin-bottom:20px; color:var(--primary);">Staff Login</h2>
+        <input type="text" id="staff-id-input" placeholder="スタッフID" style="text-align: left; font-size: 1rem;">
+        <input type="password" id="staff-pw-input" placeholder="パスワード" style="text-align: left; font-size: 1rem;">
+        <div id="login-error" style="color:var(--danger); font-size:0.8rem; margin-bottom:15px; min-height:1rem;"></div>
+        <div style="display:flex; gap:10px;">
+            <button id="login-cancel-btn" class="btn" style="background:#999; color:white; height:55px; display:none;" onclick="cancelAuth()">キャンセル</button>
+            <button id="login-submit-btn" class="btn btn-checkout" style="height:55px;" onclick="loginStaff()">ログイン</button>
+        </div>
+    </div>
+</div>
+
+<div id="payment-modal" class="modal">
+    <div class="modal-content">
+        <h2 style="margin-top:0;">お預かり金額</h2>
+        <div style="font-size: 1.2rem; margin-bottom: 10px;">合計: ¥<span id="payment-due-amount">0</span></div>
+        <input type="number" id="received-amount" placeholder="金額を入力">
+        <div id="payment-error" style="color:var(--danger); font-size:0.9rem; margin-bottom:10px; min-height:1.2rem;"></div>
+        <div style="display:flex; gap:10px;">
+            <button class="btn" style="background:#999; color:white;" onclick="closePaymentModal()">戻る</button>
+            <button class="btn btn-checkout" style="height:60px;" onclick="processPayment()">確定
+</button>
+        </div>
+    </div>
+</div>
+
+<div id="change-modal" class="modal">
+    <div class="modal-content" style="width: 400px;">
+        <h1 style="color: var(--accent); margin-top: 0;">会計完了</h1>
+        <div style="font-size: 1.2rem; border-bottom: 1px solid #eee; padding-bottom: 10px; margin-bottom: 10px;">
+            お預かり: ¥<span id="final-received">0</span>
+        </div>
+        <div style="color: #666;">お釣り</div>
+        <div style="font-size: 3.5rem; font-weight: bold; color: var(--primary); margin: 10px 0;">¥<span id="change-amount">0</span></div>
+        <button class="btn btn-checkout" id="finish-sale-btn" onclick="finishSale()">次のお客様へ
+</button>
+    </div>
+</div>
+
+<div id="discount-modal" class="modal">
+    <div class="modal-content" style="width:400px;">
+        <h3>割引設定</h3>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:15px;">
+            <button class="btn" style="background:#eee;" onclick="prepareQuickDiscount('percent', 5)">5% OFF</button>
+            <button class="btn" style="background:#eee;" onclick="prepareQuickDiscount('percent', 10)">10% OFF</button>
+            <button class="btn" style="background:#eee;" onclick="prepareQuickDiscount('amount', 100)">100円引</button>
+            <button class="btn" style="background:#eee;" onclick="prepareQuickDiscount('amount', 500)">500円引</button>
+        </div>
+        <div style="display:flex; gap:5px; margin-bottom:20px;">
+            <input type="number" id="custom-discount-val" placeholder="数値" style="flex:1; padding:10px; margin-bottom:0; font-size: 1rem;">
+            <select id="custom-discount-type" style="padding:10px; border-radius:6px; border:1px solid #ddd;">
+                <option value="amount">円引き</option>
+                <option value="percent">%引き</option>
+            </select>
+        </div>
+        <div style="display:flex; gap:10px;">
+            <button class="btn" style="background:#999; color:white;" onclick="closeModal()">戻る</button>
+            <button class="btn btn-discount" onclick="prepareCustomDiscount()">適用</button>
+        </div>
+        <button style="margin-top:15px; color:var(--danger); border:none; background:none; cursor:pointer;" onclick="resetDiscount()">割引を解除</button>
+    </div>
+</div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+    import { getFirestore, collection, addDoc, serverTimestamp, onSnapshot } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+    const firebaseConfig = {
+        apiKey: "AIzaSyD1DXbzwCuQFhp8-E_W8Ezw1KQUq5m5-EE",
+        authDomain: "posredi.firebaseapp.com",
+        projectId: "posredi",
+        storageBucket: "posredi.firebasestorage.app",
+        messagingSenderId: "824473085154",
+        appId: "1:824473085154:web:bc19103710f6c76aa6eabb"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+
+    let inventory = {}; 
+    let staffMaster = {};
+    let cart = [];
+    let discount = { type: 'none', value: 0 };
+    let pendingDiscount = null;
+    let currentUser = null;
+    let currentStaffId = "";
+    let currentTotal = 0;
+
+    // --- 各種状態判定 ---
+    function isModalOpen() {
+        return document.getElementById('login-modal').style.display === 'flex' || 
+               document.getElementById('discount-modal').style.display === 'flex' ||
+               document.getElementById('payment-modal').style.display === 'flex' ||
+               document.getElementById('change-modal').style.display === 'flex';
+    }
+
+    function isChangeModalVisible() {
+        return document.getElementById('change-modal').style.display === 'flex';
+    }
+
+    // --- キーボードグローバル監視 ---
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            // お釣り画面が表示されている時にEnterを押したら「次のお客様へ」
+            if (isChangeModalVisible()) {
+                finishSale();
+            }
+        }
+    });
+
+    onSnapshot(collection(db, "inventory"), snap => snap.forEach(doc => inventory[doc.id] = doc.data()));
+    onSnapshot(collection(db, "staffs"), snap => {
+        staffMaster = {};
+        snap.forEach(doc => staffMaster[doc.id] = doc.data());
+    });
+
+    const barcodeInput = document.getElementById('barcode-input');
+    barcodeInput.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') {
+            const code = barcodeInput.value.trim();
+            if (inventory[code]) {
+                const item = cart.find(i => i.code === code);
+                if (item) item.quantity++;
+                else cart.push({...inventory[code], code, quantity: 1});
+                updateUI();
+            } else if (code) { alert("未登録:" + code); }
+            barcodeInput.value = "";
+        }
+    });
+
+    document.addEventListener('click', () => { 
+        if(currentUser && !isModalOpen()) { barcodeInput.focus(); }
+    });
+
+    function updateUI() {
+        const tbody = document.querySelector('#cart-table tbody');
+        tbody.innerHTML = "";
+        let subtotal = 0;
+
+        cart.forEach((item, index) => {
+            const lineTotal = item.price * item.quantity;
+            subtotal += lineTotal;
+            tbody.innerHTML += `<tr>
+                <td>${item.name}</td><td>¥${item.price.toLocaleString()}</td>
+                <td>
+                    <div style="display:flex; align-items:center; gap:10px;">
+                        <button class="qty-btn" onclick="changeQty(${index},-1)">-</button>
+                        <strong>${item.quantity}</strong>
+                        <button class="qty-btn" onclick="changeQty(${index},1)">+</button>
+                    </div>
+                </td>
+                <td>¥${lineTotal.toLocaleString()}</td>
+                <td><button onclick="removeItem(${index})" style="color:var(--danger); border:none; background:none; cursor:pointer;">✕</button></td>
+            </tr>`;
+        });
+
+        let finalTotal = subtotal;
+        let dText = "";
+        if (discount.type === 'amount') {
+            finalTotal -= discount.value;
+            dText = `▲ ¥${discount.value.toLocaleString()} 割引`;
+        } else if (discount.type === 'percent') {
+            const cut = Math.floor(subtotal * (discount.value / 100));
+            finalTotal -= cut;
+            dText = `▲ ${discount.value}% (¥${cut.toLocaleString()}) 割引`;
+        }
+
+        currentTotal = Math.max(0, finalTotal);
+        document.getElementById('total-price').textContent = currentTotal.toLocaleString();
+        document.getElementById('discount-display').textContent = dText;
+        document.getElementById('checkout-btn').disabled = cart.length === 0;
+        document.getElementById('discount-open-btn').disabled = cart.length === 0;
+    }
+
+    // --- 会計フロー ---
+    window.startCheckout = () => {
+        document.getElementById('payment-due-amount').textContent = currentTotal.toLocaleString();
+        document.getElementById('received-amount').value = "";
+        document.getElementById('payment-error').textContent = "";
+        document.getElementById('payment-modal').style.display = 'flex';
+        setTimeout(() => document.getElementById('received-amount').focus(), 50);
+    };
+
+    window.closePaymentModal = () => {
+        document.getElementById('payment-modal').style.display = 'none';
+        barcodeInput.focus();
+    };
+
+    window.processPayment = async () => {
+        const receivedStr = document.getElementById('received-amount').value;
+        const received = parseInt(receivedStr);
+        if (isNaN(received) || received < currentTotal) {
+            document.getElementById('payment-error').textContent = "金額が不足しているか、正しくありません";
+            return;
+        }
+
+        const change = received - currentTotal;
+        
+        try {
+            await addDoc(collection(db, "sales"), {
+                staff_id: currentStaffId,
+                staff_name: currentUser,
+                items: cart,
+                discount: discount,
+                total: currentTotal,
+                received: received,
+                change: change,
+                timestamp: serverTimestamp()
+            });
+
+            document.getElementById('payment-modal').style.display = 'none';
+            document.getElementById('final-received').textContent = received.toLocaleString();
+            document.getElementById('change-amount').textContent = change.toLocaleString();
+            document.getElementById('change-modal').style.display = 'flex';
+
+        } catch (e) {
+            alert("保存エラーが発生しました。");
+        }
+    };
+
+    // お預かり入力でのEnterキー制御
+    document.getElementById('received-amount').addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') {
+            e.stopPropagation(); // グローバル監視との重複を避ける
+            processPayment();
+        }
+    });
+
+    window.finishSale = () => {
+        cart = [];
+        discount = {type:'none', value:0};
+        updateUI();
+        document.getElementById('change-modal').style.display = 'none';
+        barcodeInput.focus();
+    };
+
+    // --- ログイン・認証ロジック ---
+    window.loginStaff = () => {
+        const idField = document.getElementById('staff-id-input');
+        const pwField = document.getElementById('staff-pw-input');
+        const id = idField.value.trim();
+        const pw = pwField.value.trim();
+        const staff = staffMaster[id];
+
+        if (staff && String(staff.pw) === pw) {
+            currentUser = staff.name;
+            currentStaffId = id;
+            document.getElementById('login-modal').style.display = 'none';
+            document.getElementById('staff-display').textContent = `担当: ${currentUser}`;
+            document.getElementById('logout-btn').style.display = 'block';
+            document.getElementById('login-cancel-btn').style.display = 'none';
+            idField.value = ""; pwField.value = "";
+            document.getElementById('login-error').textContent = "";
+            barcodeInput.focus();
+        } else {
+            document.getElementById('login-error').textContent = "IDまたはパスワードが違います";
+            pwField.value = "";
+        }
+    };
+
+    window.prepareQuickDiscount = (type, val) => {
+        pendingDiscount = { type, value: val };
+        openAuthModal();
+    };
+
+    window.prepareCustomDiscount = () => {
+        const val = parseInt(document.getElementById('custom-discount-val').value);
+        const type = document.getElementById('custom-discount-type').value;
+        if(val) { pendingDiscount = { type, value: val }; openAuthModal(); }
+    };
+
+    function openAuthModal() {
+        document.getElementById('discount-modal').style.display = 'none';
+        document.getElementById('login-modal').style.display = 'flex';
+        document.getElementById('login-cancel-btn').style.display = 'block';
+        document.getElementById('login-title').textContent = "Discount Auth";
+        document.getElementById('login-submit-btn').onclick = confirmDiscountAuth;
+        setTimeout(() => document.getElementById('staff-id-input').focus(), 50);
+    }
+
+    window.cancelAuth = () => {
+        pendingDiscount = null;
+        document.getElementById('login-modal').style.display = 'none';
+        document.getElementById('login-title').textContent = "Staff Login";
+        document.getElementById('login-submit-btn').onclick = loginStaff;
+        barcodeInput.focus();
+    };
+
+    window.confirmDiscountAuth = () => {
+        const idField = document.getElementById('staff-id-input');
+        const pwField = document.getElementById('staff-pw-input');
+        const staff = staffMaster[idField.value.trim()];
+        if (staff && String(staff.pw) === pwField.value.trim()) {
+            discount = pendingDiscount;
+            pendingDiscount = null;
+            updateUI();
+            document.getElementById('login-modal').style.display = 'none';
+            document.getElementById('login-submit-btn').onclick = loginStaff;
+            barcodeInput.focus();
+        } else {
+            document.getElementById('login-error').textContent = "認証失敗";
+        }
+    };
+
+    window.logout = () => {
+        if(!confirm("ログアウトしますか？")) return;
+        currentUser = null; currentStaffId = ""; cart = []; discount = {type:'none', value:0}; updateUI();
+        document.getElementById('logout-btn').style.display = 'none';
+        document.getElementById('login-modal').style.display = 'flex';
+        document.getElementById('login-submit-btn').onclick = loginStaff;
+    };
+
+    window.changeQty = (idx, d) => { cart[idx].quantity += d; if (cart[idx].quantity <= 0) cart.splice(idx, 1); updateUI(); };
+    window.removeItem = (idx) => { cart.splice(idx, 1); updateUI(); };
+    window.clearCart = () => { if(confirm("空にしますか？")){ cart = []; discount = {type:'none', value:0}; updateUI(); }};
+    window.openDiscountModal = () => document.getElementById('discount-modal').style.display = 'flex';
+    window.closeModal = () => document.getElementById('discount-modal').style.display = 'none';
+    window.resetDiscount = () => { discount = {type:'none', value:0}; updateUI(); closeModal(); };
+
+    document.getElementById('staff-pw-input').addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') document.getElementById('login-submit-btn').click();
+    });
+    document.getElementById('staff-id-input').addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') document.getElementById('staff-pw-input').focus();
+    });
+</script>
+</body>
+</html>
